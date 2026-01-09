@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>WebSocket 心跳测试</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 20px; }
+    input, button, textarea { margin: 5px 0; }
+    textarea { width: 100%; height: 60px; }
+    .log {
+      border: 1px solid #ccc;
+      height: 260px;
+      overflow-y: auto;
+      padding: 8px;
+      font-size: 13px;
+      background: #f9f9f9;
+    }
+    .ok { color: green; }
+    .err { color: red; }
+  </style>
+</head>
+<body>
+
+<h2>WebSocket 心跳测试</h2>
+
+<div>
+  <label>WebSocket URL：</label><br/>
+  <input id="wsUrl" style="width: 100%"
+         value="ws://localhost:18080/ws2?taskId=1">
+</div>
+
+<div>
+  <label>心跳间隔（毫秒）：</label><br/>
+  <input id="interval" type="number" value=10000>
+</div>
+
+<div>
+  <button onclick="connect()">连接</button>
+  <button onclick="disconnect()">断开</button>
+  <button onclick="sendHeartbeat()">手动心跳</button>
+</div>
+
+<hr/>
+
+<h3>发送自定义消息</h3>
+
+<div>
+  <label>消息类型：</label><br/>
+  <input id="msgType" value="CUSTOM">
+</div>
+
+<div>
+  <label>消息内容：</label><br/>
+  <textarea id="msgContent">hello backend</textarea>
+</div>
+
+<div>
+  <button onclick="sendCustomMessage()">发送消息</button>
+</div>
+
+<div>
+  <button onclick="sendDisconnect()">发送断开指令</button>
+</div>
+
+
+<h3>日志</h3>
+<div id="log" class="log"></div>
+
+<script>
+  let ws = null;
+  let heartbeatTimer = null;
+
+  function log(msg, type = 'ok') {
+    const div = document.createElement('div');
+    div.className = type;
+    div.innerText = `[${new Date().toLocaleTimeString()}] ${msg}`;
+    document.getElementById('log').appendChild(div);
+    document.getElementById('log').scrollTop = 999999;
+  }
+
+  function connect() {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      log('WebSocket 已连接', 'err');
+      return;
+    }
+
+    const url = document.getElementById('wsUrl').value;
+    ws = new WebSocket(url);
+
+    ws.onopen = () => {
+      log('WebSocket 连接成功');
+      sendLock();
+    };
+
+    ws.onmessage = (e) => {
+      log('收到消息：' + e.data);
+
+      const msg = JSON.parse(e.data);
+      if (msg.type === 'LOCK_OK') {
+        log('锁获取成功');
+        startHeartbeat();
+      }
+
+      if (msg.type === 'LOCK_FAIL') {
+        log('锁被占用', 'err');
+        ws.close();
+      }
+    };
+
+    ws.onerror = () => {
+      log('WebSocket 发生错误', 'err');
+    };
+
+    ws.onclose = () => {
+      log('WebSocket 已断开', 'err');
+      stopHeartbeat();
+    };
+  }
+
+  function disconnect() {
+    if (ws) {
+      ws.close();
+      ws = null;
+    }
+  }
+
+  function sendLock() {
+    ws.send(JSON.stringify({
+      type: 'LOCK',
+      taskId: 1
+    }));
+  }
+
+
+  function startHeartbeat() {
+    stopHeartbeat();
+
+    const interval = parseInt(document.getElementById('interval').value, 10);
+    if (isNaN(interval) || interval <= 0) {
+      log('心跳间隔不合法', 'err');
+      return;
+    }
+
+    heartbeatTimer = setInterval(() => {
+      sendHeartbeat();
+    }, interval);
+
+    log('心跳已启动，间隔 ' + interval + ' ms');
+  }
+
+  function stopHeartbeat() {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+      log('心跳已停止');
+    }
+  }
+
+  function sendHeartbeat() {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      log('WebSocket 未连接，无法发送心跳', 'err');
+      return;
+    }
+
+    const payload = {
+      type: 'HEARTBEAT',
+      time: Date.now()
+    };
+
+    ws.send(JSON.stringify(payload));
+    log('发送心跳');
+  }
+
+  // 🚫 发送非 HEARTBEAT 消息，触发服务端断连
+  function sendDisconnect() {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      log('WebSocket 未连接，无法发送断开指令', 'err');
+      return;
+    }
+
+    const payload = {
+      type: 'CLOSE',
+      reason: 'client request',
+      time: Date.now()
+    };
+
+    ws.send(JSON.stringify(payload));
+    log('发送断开指令：' + JSON.stringify(payload));
+  }
+
+
+  // ✅ 新增：发送自定义消息
+  function sendCustomMessage() {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      log('WebSocket 未连接，无法发送消息', 'err');
+      return;
+    }
+
+    const type = document.getElementById('msgType').value;
+    const content = document.getElementById('msgContent').value;
+
+    const payload = {
+      type: type,
+      content: content,
+      time: Date.now()
+    };
+
+    ws.send(JSON.stringify(payload));
+    log('发送消息：' + JSON.stringify(payload));
+  }
+
+  // 页面关闭时尝试优雅断开
+  window.addEventListener('beforeunload', () => {
+    if (ws) {
+      ws.close();
+    }
+  });
+</script>
+
+</body>
+</html>

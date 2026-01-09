@@ -1,0 +1,18 @@
+server:
+  port: 18080
+spring:
+  application:
+    name: demo
+  data:
+    # redis配置
+    redis:
+      host: 127.0.0.1
+      port: 6379
+      # password: 123321
+      # 需要手动配置lettuce，不然连接池不会生效，配置以下信息：
+      lettuce:
+        pool:
+          max-active: 8
+          max-idle: 8
+          min-idle: 0
+          max-wait: 100ms
