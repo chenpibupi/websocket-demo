@@ -93,6 +93,12 @@ public class MyWebSocketHandler2 extends TextWebSocketHandler {    // 存储所�
                     session.close(CloseStatus.POLICY_VIOLATION);
                     return;
                 }
+
+                // todo 使用 lua脚本确保原子性
+                if (!stringRedisTemplate.hasKey(lockKey)) {
+                    session.close(CloseStatus.POLICY_VIOLATION);
+                    return;
+                }
                 Long currentTtl = stringRedisTemplate.getExpire(lockKey);
                 log.info("lockKey={}，当前TTL={}", lockKey, currentTtl);
                 stringRedisTemplate.expire(lockKey, 60, TimeUnit.SECONDS);
