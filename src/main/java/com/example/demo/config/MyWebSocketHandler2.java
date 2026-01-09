@@ -26,6 +26,9 @@ public class MyWebSocketHandler2 extends TextWebSocketHandler {    // 存储所�
 
     private final ObjectMapper objectMapper;
 
+    private static final String ATTR_LOCKED = "LOCKED";
+
+
     public MyWebSocketHandler2(StringRedisTemplate stringRedisTemplate, ObjectMapper objectMapper) {
         this.stringRedisTemplate = stringRedisTemplate;
         this.objectMapper = objectMapper;
@@ -57,39 +60,61 @@ public class MyWebSocketHandler2 extends TextWebSocketHandler {    // 存储所�
             session.close(CloseStatus.BAD_DATA);
             return;
         }
-        // ✅ 非 HEARTBEAT，直接断开
-        if (!"HEARTBEAT".equals(wsMessage.getType())) {
-            log.warn("🚫 收到非 HEARTBEAT 消息，主动断开连接，type={}", wsMessage.getType());
-            session.close(CloseStatus.NORMAL);
-            return;
-        }
 
-        // ===== HEARTBEAT =====
+        //
         Map<String, Object> attributes = session.getAttributes();
         String taskId = attributes.get("taskId").toString();
         String lockKey = "redis_lock_key:" + taskId;
 
-        Boolean hasKey = stringRedisTemplate.hasKey(lockKey);
-        Long currentTtl = stringRedisTemplate.getExpire(lockKey);
-        log.info("lockKey={}，当前TTL={}", lockKey, currentTtl);
-        if (hasKey) {
-            stringRedisTemplate.expire(lockKey, 60, TimeUnit.SECONDS);
-            log.info("刷新锁的过期时间");
-        }
+        switch (wsMessage.getType()) {
 
-        // 服务端给客户端发消息
-        session.sendMessage(new TextMessage("服务端已收到：" + msg));
+            case "LOCK":
+                Boolean success = stringRedisTemplate.opsForValue()
+                        .setIfAbsent(lockKey, session.getId(), 60, TimeUnit.SECONDS);
+
+                if (!Boolean.TRUE.equals(success)) {
+                    session.sendMessage(new TextMessage(
+                            "{\"type\":\"LOCK_FAIL\",\"reason\":\"TASK_LOCKED\"}"
+                    ));
+                    session.close(CloseStatus.NORMAL);
+                    log.warn("锁获取失败 lockKey={}", lockKey);
+                    return;
+                }
+
+                session.getAttributes().put(ATTR_LOCKED, true);
+                session.sendMessage(new TextMessage(
+                        "{\"type\":\"LOCK_OK\",\"expire\":60}"
+                ));
+                log.info("锁获取成功 lockKey={}", lockKey);
+                break;
+
+            case "HEARTBEAT":
+                if (!Boolean.TRUE.equals(session.getAttributes().get(ATTR_LOCKED))) {
+                    session.close(CloseStatus.POLICY_VIOLATION);
+                    return;
+                }
+                Long currentTtl = stringRedisTemplate.getExpire(lockKey);
+                log.info("lockKey={}，当前TTL={}", lockKey, currentTtl);
+                stringRedisTemplate.expire(lockKey, 60, TimeUnit.SECONDS);
+                session.sendMessage(new TextMessage("{\"type\":\"PONG\"}"));
+                break;
+
+            case "RELEASE":
+                releaseLock(taskId);
+                session.close(CloseStatus.NORMAL);
+                break;
+
+            default:
+                session.close(CloseStatus.POLICY_VIOLATION);
+        }
     }
 
     // 连接关闭触发
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
         // 删除锁
-        Map<String, Object> attributes = session.getAttributes();
-        String taskId = attributes.get("taskId").toString();
-        String lockKey = "redis_lock_key:" + taskId;
-        stringRedisTemplate.delete(lockKey);
-        log.info("删除锁 {}", lockKey);
+        String taskId = session.getAttributes().get("taskId").toString();
+        releaseLock(taskId);
         sessions.remove(session);
         log.info("❌ 客户端断开连接，当前在线数：" + sessions.size());
     }
@@ -101,5 +126,11 @@ public class MyWebSocketHandler2 extends TextWebSocketHandler {    // 存储所�
         if (session.isOpen()) {
             session.close(CloseStatus.SERVER_ERROR);
         }
+    }
+
+    private void releaseLock(String taskId) {
+        String lockKey = "redis_lock_key:" + taskId;
+        stringRedisTemplate.delete(lockKey);
+        log.info("删除锁 {}", lockKey);
     }
 }

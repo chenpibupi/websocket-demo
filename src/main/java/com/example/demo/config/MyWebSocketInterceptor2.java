@@ -20,13 +20,6 @@ import java.util.concurrent.TimeUnit;
 @Component
 public class MyWebSocketInterceptor2 implements HandshakeInterceptor {
 
-
-    private final StringRedisTemplate stringRedisTemplate;
-
-    public MyWebSocketInterceptor2(StringRedisTemplate stringRedisTemplate) {
-        this.stringRedisTemplate = stringRedisTemplate;
-    }
-
     @Override
     public boolean beforeHandshake(ServerHttpRequest request, ServerHttpResponse response, WebSocketHandler wsHandler, Map<String, Object> attributes) throws Exception {
         log.info("拦截器2...");
@@ -35,21 +28,8 @@ public class MyWebSocketInterceptor2 implements HandshakeInterceptor {
             HttpServletRequest httpRequest = ((ServletServerHttpRequest) request).getServletRequest();
             HttpServletResponse httpResponse = ((ServletServerHttpResponse) response).getServletResponse();
 
-
             String taskId = httpRequest.getParameter("taskId");
             attributes.put("taskId", taskId);
-
-            // Redis锁
-            String lockKey = "redis_lock_key:" + taskId;
-            Boolean success = stringRedisTemplate.opsForValue()
-                    .setIfAbsent(lockKey, "1", 60, TimeUnit.SECONDS);
-            boolean equals = Boolean.TRUE.equals(success);
-
-            if (!equals) {
-                log.error("获取锁失败");
-                return false;
-            }
-            log.info("获取锁成功" + lockKey);
 
         }
         log.info("🚀 握手开始前");
