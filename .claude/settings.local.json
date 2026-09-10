@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mvn compile *)",
+      "Bash(D:/codedemo/demo/mvnw -version)",
+      "Bash(D:/codedemo/demo/mvnw compile *)",
+      "Bash(D:/codedemo/demo/mvnw test *)"
+    ]
+  }
+}
